@@ -126,9 +126,12 @@ input,textarea{width:100%;font:inherit;font-size:17px;padding:11px 12px;border:1
   <button class="dg" id="m-reset">Azzera mese</button>
   <button id="m-arch">Archivio</button>
   <button class="full" id="m-exp">Esporta PDF / Excel</button>
+  <button id="m-bk">Copia di sicurezza</button>
+  <button id="m-rs">Riprendi una copia</button>
+  <input type="file" id="f-rs" accept="application/json,.json" hidden>
 </div>
 <main class="list" id="list"></main>
-<p class="note">I dati restano salvati su questo telefono, dentro l'app.</p>
+<p class="note">I dati restano salvati su questo telefono, dentro l'app. Ogni tanto fai una <b>Copia di sicurezza</b>: se cambi telefono o si cancellano i dati, la riprendi da lì.</p>
 
 <div class="sheet-bg" id="bg">
   <div class="sheet" role="dialog" aria-modal="true">
@@ -494,6 +497,70 @@ input,textarea{width:100%;font:inherit;font-size:17px;padding:11px 12px;border:1
     }catch(e){toast("Impossibile creare il file");}
   }
   $("x-pdf").onclick=function(){xGo("pdf");};$("x-xls").onclick=function(){xGo("xls");};
+
+  /* copia di sicurezza: un file JSON con ore, note, archivio, foto e vocali; si riprende con "Riprendi una copia" */
+  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();}catch(e){}
+  var DAY=/^\d{4}-\d{2}-\d{2}$/,MON=/^\d{4}-\d{2}$/,MID=/^[a-z0-9]{1,40}$/i,MEDIA=/^data:(image|audio)\/[a-z0-9.+-]+(;[a-z0-9=.+-]+)*;base64,[A-Za-z0-9+\/]+=*$/i;
+  function str(x,n){return typeof x==="string"?x.slice(0,n):"";}
+  function cleanEntry(x){
+    if(!x||typeof x!=="object")return null;
+    var o={s:str(x.s,5),e:str(x.e,5),p:str(x.p,8),h:str(x.h,8),n:str(x.n,2000)};
+    var m=Number(x.m);o.m=isFinite(m)&&m>0?Math.min(Math.round(m),1440):0;
+    if(o.h!==""){var v=hrs(o.h);if(!isNaN(v))o.m=v;}
+    o.ph=Array.isArray(x.ph)?x.ph.filter(function(i){return typeof i==="string"&&MID.test(i);}).slice(0,20):[];
+    if(Array.isArray(x.v)){var vv=x.v.filter(function(a){return a&&typeof a.id==="string"&&MID.test(a.id);}).slice(0,20).map(function(a){var d=Number(a.s);return {id:a.id,s:isFinite(d)&&d>0?Math.min(Math.round(d),600):1};});if(vv.length)o.v=vv;}
+    return o;
+  }
+  function cleanEntries(src){var out={};if(src&&typeof src==="object")for(var k in src){if(DAY.test(k)){var c=cleanEntry(src[k]);if(c)out[k]=c;}}return out;}
+  function cleanCopy(o){
+    if(!o||o.app!=="ore-di-lavoro"||!o.db||typeof o.db!=="object")return null;
+    var t=Number(o.db.target),c={entries:cleanEntries(o.db.entries),target:isFinite(t)&&t>0&&t<=24?t:8,archive:{}};
+    var a=o.db.archive;if(a&&typeof a==="object")for(var k in a){if(MON.test(k)&&a[k]&&typeof a[k]==="object"){var tt=Number(a[k].total),dd=Number(a[k].days);c.archive[k]={total:isFinite(tt)&&tt>0?tt:0,days:isFinite(dd)&&dd>0?Math.round(dd):0,entries:cleanEntries(a[k].entries)};}}
+    var media={};if(o.media&&typeof o.media==="object")for(var id in o.media){var d=o.media[id];if(MID.test(id)&&typeof d==="string"&&d.length<15e6&&MEDIA.test(d))media[id]=d;}
+    return {db:c,media:media};
+  }
+  function mediaIds(){
+    var ids={};function add(en){if(!en)return;(en.ph||[]).forEach(function(i){ids[i]=1;});(en.v||[]).forEach(function(x){if(x&&x.id)ids[x.id]=1;});}
+    for(var k in db.entries)add(db.entries[k]);
+    for(var a in (db.archive||{})){var o=db.archive[a].entries||{};for(var d in o)add(o[d]);}
+    return Object.keys(ids);
+  }
+  $("m-bk").onclick=function(){
+    var ids=mediaIds(),media={},left=ids.length,miss=0;
+    var fine=function(){
+      try{
+        var txt=JSON.stringify({app:"ore-di-lavoro",v:1,creato:new Date().toISOString(),db:db,media:media});
+        var d=new Date();dl(new Blob([txt],{type:"application/json"}),"Ore-copia-"+d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+".json");
+        toast(miss?"Copia scaricata ("+miss+" foto o vocali non trovati)":"Copia scaricata: la trovi nei Download");
+      }catch(e){toast("Impossibile creare la copia");}
+    };
+    if(!left){fine();return;}
+    ids.forEach(function(id){getPhoto(id,function(d){if(d)media[id]=d;else miss++;if(--left===0)fine();});});
+  };
+  $("m-rs").onclick=function(){$("f-rs").click();};
+  $("f-rs").onchange=function(){
+    var f=this.files&&this.files[0];this.value="";if(!f)return;
+    if(f.size>200e6){toast("Il file è troppo grande per essere una copia");return;}
+    var fr=new FileReader();
+    fr.onload=function(){
+      var c=null;try{c=cleanCopy(JSON.parse(String(fr.result)));}catch(e){}
+      if(!c){toast("Questo file non è una copia di Ore di lavoro");return;}
+      var nd=Object.keys(c.db.entries).length,na=Object.keys(c.db.archive).length;
+      ask("Riprendere la copia?","Contiene "+nd+(nd===1?" giornata":" giornate")+" e "+na+(na===1?" mese":" mesi")+" in archivio. Le giornate e i mesi della copia sostituiscono quelli con la stessa data; tutto il resto rimane.","Riprendi",function(){
+        var ids=Object.keys(c.media),left=ids.length,bad=0;
+        var fine=function(){
+          var oldE=db.entries,oldA=db.archive;
+          db.entries=Object.assign({},db.entries,c.db.entries);db.archive=Object.assign({},db.archive||{},c.db.archive);db.target=c.db.target;
+          if(!save()){db.entries=oldE;db.archive=oldA;return;}
+          render();toast(bad?"Copia ripresa, ma "+bad+" foto o vocali non sono entrati in memoria":"Copia ripresa");
+        };
+        if(!left){fine();return;}
+        ids.forEach(function(id){putPhoto(id,c.media[id],function(ok){if(ok)cache[id]=c.media[id];else bad++;if(--left===0)fine();});});
+      });
+    };
+    fr.onerror=function(){toast("Impossibile leggere il file");};
+    fr.readAsText(f);
+  };
 
   /* PDF A4 creato direttamente nell'app (carattere Helvetica, funziona anche senza internet) */
   var HW=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,761,556,0,222,556,333,1000,556,556,333,1000,667,333,1000,0,611,0,0,222,222,333,333,350,556,1000,333,1000,500,333,944,0,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500];

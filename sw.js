@@ -1,7 +1,7 @@
-/* Ore di lavoro — service worker v2
+/* Ore di lavoro — service worker v3
    - la pagina principale arriva sempre dalla rete quando c'è (così gli aggiornamenti si vedono subito)
    - senza rete, o con rete lenta (oltre 3 secondi), si apre la copia salvata */
-const C="ore-lavoro-v2";
+const C="ore-lavoro-v3";
 const F=["./","index.html","manifest.json","icon-192.png","icon-512.png","icon-180.png"];
 
 self.addEventListener("install",e=>{
